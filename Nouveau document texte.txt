@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>How much do I love Nada?</title>
+  <style>
+    :root{--bg:#0b0b0b;--accent:#ff3860;--muted:#ddd}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Arial;background:var(--bg);color:var(--muted)}
+    .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px}
+    h1{font-size:clamp(20px,4vw,36px);margin:0;color:var(--muted);text-align:center}
+    .buttons{display:flex;gap:18px;align-items:center}
+
+    /* floating dodging button */
+    .btn{appearance:none;border:0;padding:14px 22px;border-radius:12px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.6);transform:translateZ(0)}
+    .btn-zero{background:linear-gradient(180deg,#efefef,#ddd);color:#111;position:absolute}
+    .btn-100{background:linear-gradient(180deg,#ff6b8f,#ff3b6f);color:white}
+
+    .note{font-size:14px;opacity:.8;text-align:center}
+
+    /* overlay canvas for heart animation */
+    #overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:40}
+    #heartCanvas{background:transparent}
+    .closeBtn{position:fixed;top:18px;right:18px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.06);color:#fff;padding:8px 12px;border-radius:8px;cursor:pointer;z-index:50}
+
+    footer{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);font-size:12px;color:#888}
+    @media (max-width:520px){.buttons{flex-direction:column}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>How much do I love <span style="color:var(--accent)">Nada</span>?</h1>
+
+    <div class="buttons" id="buttons">
+      <button id="zeroBtn" class="btn btn-zero">0</button>
+      <button id="hundredBtn" class="btn btn-100">100%</button>
+    </div>
+
+    <p class="note">Try to click <strong>0</strong> — it will dodge your cursor. Click <strong>100%</strong> to see the heart.</p>
+  </div>
+
+  <!-- overlay and canvas for heart drawing -->
+  <div id="overlay">
+    <canvas id="heartCanvas"></canvas>
+    <button id="closeHeart" class="closeBtn">Close</button>
+  </div>
+
+  <footer>Made with ❤️ — click 100% to show animation</footer>
+
+  <script>
+    // ---------- Dodging button logic ----------
+    const zero = document.getElementById('zeroBtn');
+    const hundred = document.getElementById('hundredBtn');
+    const wrap = document.querySelector('.wrap');
+
+    // place zero button initially near center-left
+    function placeInitial() {
+      const rect = document.body.getBoundingClientRect();
+      zero.style.left = (rect.width*0.35)+'px';
+      zero.style.top = (rect.height*0.55)+'px';
+    }
+    placeInitial();
+
+    // helper to keep button inside viewport padding
+    function clampPos(x, y, el) {
+      const pad = 12;
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const vw = window.innerWidth, vh = window.innerHeight;
+      x = Math.max(pad, Math.min(vw - w - pad, x));
+      y = Math.max(pad, Math.min(vh - h - pad, y));
+      return [x,y];
+    }
+
+    // when mouse moves near the zero button, it jumps
+    document.addEventListener('mousemove', e => {
+      const r = zero.getBoundingClientRect();
+      const mx = e.clientX, my = e.clientY;
+      const cx = r.left + r.width/2, cy = r.top + r.height/2;
+      const dx = mx - cx, dy = my - cy;
+      const dist = Math.hypot(dx,dy);
+      const react = Math.max(80, Math.min(220, 220 - (r.width + r.height)) );
+      if (dist < react) {
+        // compute new position opposite side with some randomness
+        let nx = cx - dx * 2 + (Math.random()-0.5) * 200;
+        let ny = cy - dy * 2 + (Math.random()-0.5) * 200;
+        [nx,ny] = clampPos(nx - r.width/2, ny - r.height/2, zero);
+        zero.style.transition = 'left 220ms ease, top 220ms ease';
+        zero.style.left = nx + 'px';
+        zero.style.top = ny + 'px';
+      }
+    });
+
+    // also dodge on touchstart for mobile
+    document.addEventListener('touchstart', e => {
+      const t = e.touches[0];
+      const evt = {clientX: t.clientX, clientY: t.clientY};
+      document.dispatchEvent(new MouseEvent('mousemove', evt));
+    }, {passive:true});
+
+    // bonus: try to avoid right-click focusing
+    zero.addEventListener('click', e => {
+      // unreachable in normal use, but if clicked, do a playful message
+      alert('Wow — you caught 0! But the heart is still for 100% ❤️');
+    });
+
+    // ensure button is positioned absolutely
+    zero.style.position = 'absolute';
+
+    window.addEventListener('resize', () => {
+      placeInitial();
+    });
+
+    // ---------- Heart animation on canvas ----------
+    const overlay = document.getElementById('overlay');
+    const canvas = document.getElementById('heartCanvas');
+    const ctx = canvas.getContext('2d');
+    const closeBtn = document.getElementById('closeHeart');
+
+    function showHeart() {
+      overlay.style.display = 'flex';
+      // full size canvas
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      ctx.clearRect(0,0,canvas.width, canvas.height);
+      // dark translucent background
+      ctx.fillStyle = 'rgba(0,0,0,0.8)';
+      ctx.fillRect(0,0,canvas.width, canvas.height);
+
+      // draw animated heart points
+      const cx = canvas.width/2;
+      const cy = canvas.height/2 + 20;
+      const scale = Math.min(canvas.width, canvas.height) / 25; // tuned for visual size
+
+      const total = 250; // number of points to draw
+      let idx = 0;
+
+      // precompute param values for smoothness
+      const ts = new Array(total);
+      for (let i=0;i<total;i++) ts[i] = i * (Math.PI*2 / (total/2));
+
+      // draw loop - we will progressively draw points and then a fill + pulse
+      function drawFrame() {
+        // draw a batch of points per frame
+        const batch = 6;
+        for (let b=0;b<batch && idx<total; b++, idx++) {
+          const t = ts[idx] * 0.5;
+          const x = 15 * Math.pow(Math.sin(t),3);
+          const y = 12 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+          const px = cx + x * scale;
+          const py = cy - y * scale;
+
+          // draw small glowing dot
+          const alpha = 0.95;
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(255,80,120, ${alpha})`;
+          ctx.arc(px, py, 2.6, 0, Math.PI*2);
+          ctx.fill();
+
+          // soft larger glow
+          ctx.beginPath();
+          ctx.fillStyle = 'rgba(255,40,90,0.06)';
+          ctx.arc(px, py, 12, 0, Math.PI*2);
+          ctx.fill();
+        }
+
+        if (idx < total) {
+          requestAnimationFrame(drawFrame);
+        } else {
+          // once all points drawn, do a smooth fill + scale pulse
+          fillHeart();
+        }
+      }
+
+      function fillHeart() {
+        // create a path and fill it with gradient
+        const path = new Path2D();
+        const steps = 360;
+        for (let i=0;i<steps;i++) {
+          const t = i * (Math.PI*2/steps);
+          const x = 15 * Math.pow(Math.sin(t),3);
+          const y = 12 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+          const px = cx + x * scale;
+          const py = cy - y * scale;
+          if (i===0) path.moveTo(px,py); else path.lineTo(px,py);
+        }
+        path.closePath();
+
+        // gradient
+        const g = ctx.createLinearGradient(cx - scale*10, cy - scale*10, cx + scale*10, cy + scale*10);
+        g.addColorStop(0, '#ff4b79');
+        g.addColorStop(0.5, '#ff2b63');
+        g.addColorStop(1, '#ff007a');
+
+        // animate fill with globalAlpha rise and subtle scale-out
+        let alpha = 0;
+        let scalePulse = 1.06;
+        const duration = 500;
+        const start = performance.now();
+
+        function anim(now) {
+          const t = Math.min(1, (now - start) / duration);
+          alpha = t;
+          const sp = 1 + 0.05 * Math.sin(t*Math.PI);
+
+          ctx.save();
+          ctx.clearRect(0,0,canvas.width, canvas.height);
+          ctx.fillStyle = 'rgba(0,0,0,0.8)';
+          ctx.fillRect(0,0,canvas.width, canvas.height);
+
+          ctx.translate(cx, cy);
+          ctx.scale(sp, sp);
+          ctx.translate(-cx, -cy);
+
+          ctx.globalAlpha = 0.25;
+          ctx.fillStyle = 'rgba(255,40,80,0.06)';
+          ctx.fill(path);
+
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = g;
+          ctx.fill(path);
+
+          // small outline
+          ctx.globalAlpha = 0.9;
+          ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+          ctx.lineWidth = Math.max(1, Math.min(3, scale*0.06));
+          ctx.stroke(path);
+
+          ctx.restore();
+
+          if (t < 1) requestAnimationFrame(anim);
+          else pulseLoop();
+        }
+        requestAnimationFrame(anim);
+      }
+
+      // subtle slow pulsing loop
+      let pulsing = true;
+      function pulseLoop() {
+        const start = performance.now();
+        function loop(now) {
+          if (!pulsing) return;
+          const t = (now - start)/1200;
+          const s = 1 + 0.02 * Math.sin(t * Math.PI*2);
+
+          ctx.save();
+          ctx.clearRect(0,0,canvas.width, canvas.height);
+          ctx.fillStyle = 'rgba(0,0,0,0.78)';
+          ctx.fillRect(0,0,canvas.width, canvas.height);
+
+          // draw filled heart again using path
+          const path = new Path2D();
+          const steps = 360;
+          for (let i=0;i<steps;i++) {
+            const tt = i * (Math.PI*2/steps);
+            const x = 15 * Math.pow(Math.sin(tt),3);
+            const y = 12 * Math.cos(tt) - 5 * Math.cos(2*tt) - 2 * Math.cos(3*tt) - Math.cos(4*tt);
+            const px = cx + x * scale * s;
+            const py = cy - y * scale * s;
+            if (i===0) path.moveTo(px,py); else path.lineTo(px,py);
+          }
+          path.closePath();
+
+          const g = ctx.createLinearGradient(cx - scale*10, cy - scale*10, cx + scale*10, cy + scale*10);
+          g.addColorStop(0, '#ff4b79');
+          g.addColorStop(0.5, '#ff2b63');
+          g.addColorStop(1, '#ff007a');
+
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = g;
+          ctx.fill(path);
+
+          ctx.restore();
+
+          requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+      }
+
+      // start drawing
+      requestAnimationFrame(drawFrame);
+
+      // stop pulsing when overlay closed
+      overlay._stopPulse = () => pulsing = false;
+    }
+
+    hundred.addEventListener('click', e => {
+      showHeart();
+    });
+
+    closeBtn.addEventListener('click', () => {
+      overlay.style.display = 'none';
+      if (overlay._stopPulse) overlay._stopPulse();
+    });
+
+    // close on Escape key
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { overlay.style.display='none'; if (overlay._stopPulse) overlay._stopPulse(); }
+    });
+
+  </script>
+</body>
+</html>
